@@ -1,0 +1,1037 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>九巴 旗艦全線預報中心</title>
+    
+    <!-- 引入 Leaflet 地圖庫 -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        /* CSS reset 及 滿版設定 */
+        :root {
+            --theme-color: #2c5364;
+            --theme-color-light: #3a6d82;
+            --theme-color-dark: #1e3a47;
+            --theme-color-glow: rgba(44, 83, 100, 0.5);
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'SF Pro TC', 'PingFang HK', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            background: linear-gradient(-45deg, #0f2027, #203a43, var(--theme-color), #141e30);
+            background-size: 400% 400%;
+            animation: gradientBG 15s ease infinite;
+            color: #ffffff; height: 100vh; width: 100vw;
+            overflow: hidden; 
+            transition: background 0.5s ease;
+        }
+
+        @keyframes gradientBG { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+
+        /* 左中右 三屏主佈局 */
+        .layout-wrapper { display: flex; width: 100vw; height: 100vh; padding: 1.5vw; gap: 1.5vw; transition: 0.3s; }
+
+        .left-column { flex: 2.5; display: flex; flex-direction: column; gap: 1.5vw; z-index: 50; transition: flex 0.4s ease; }
+        .middle-column { flex: 3.5; display: flex; flex-direction: column; gap: 1.5vw; position: relative; transition: flex 0.4s ease; }
+        .right-panel { flex: 4; z-index: 10; transition: flex 0.4s ease, opacity 0.3s ease; }
+
+        /* 玻璃擬物化面板共用 */
+        .panel {
+            background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px);
+            border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 30px;
+            box-shadow: 0 25px 50px rgba(0,0,0,0.5); position: relative; overflow: hidden; display: flex; flex-direction: column;
+        }
+
+        /* 地圖無縫收起按鈕 */
+        .map-toggle-btn {
+            position: absolute; top: 50%; right: calc(-0.75vw - 12px); transform: translateY(-50%);
+            width: 24px; height: 80px;
+            background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 12px;
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; z-index: 100; transition: all 0.4s ease; color: white;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+        }
+        .map-toggle-btn:hover { background: var(--theme-color-light); border-color: #fff; box-shadow: 0 0 15px var(--theme-color-glow); }
+        .arrow-icon { transition: transform 0.4s ease; font-size: 1rem; }
+        
+        .layout-wrapper.map-hidden .right-panel { display: none; }
+        .layout-wrapper.map-hidden .left-column { flex: 2.5; }
+        .layout-wrapper.map-hidden .middle-column { flex: 7.5; } 
+        .layout-wrapper.map-hidden .map-toggle-btn {
+            right: -1.5vw; border-radius: 12px 0 0 12px; background: var(--theme-color); border-right: none; width: 32px;
+        }
+        .layout-wrapper.map-hidden .map-toggle-btn:hover { background: var(--theme-color-light); }
+        .layout-wrapper.map-hidden .arrow-icon { transform: rotate(180deg); }
+
+        /* 左側：時鐘、搜尋、清單 */
+        .clock-panel { padding: 15px; text-align: center; justify-content: center; align-items: center; min-height: 120px; }
+        .clock-time { font-size: 2.8rem; font-weight: 900; letter-spacing: 2px; color: #fff; text-shadow: 0 2px 10px rgba(255,255,255,0.3); line-height: 1; margin-bottom: 5px; font-variant-numeric: tabular-nums; }
+        .clock-date { font-size: 1rem; color: #aaaaaa; letter-spacing: 1px; font-weight: bold; }
+
+        .left-main-panel { flex: 1; padding: 25px 20px; }
+        .search-container { display: flex; gap: 8px; margin-bottom: 15px; position: relative; }
+        .input-wrapper { position: relative; flex-grow: 1; }
+        .search-input { width: 100%; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.2); border-radius: 15px; color: white; padding: 10px 15px; font-size: 1.2rem; outline: none; text-transform: uppercase; font-weight: bold; text-align: center; transition: all 0.3s; }
+        .search-input::placeholder { color: #888; font-weight: normal; font-size: 1rem; }
+        .search-input:focus { border-color: var(--theme-color-light); box-shadow: 0 0 15px var(--theme-color-glow); background: rgba(0,0,0,0.6); }
+        .search-btn { background: var(--theme-color); color: #fff; border: none; border-radius: 15px; width: 55px; font-size: 1.3rem; cursor: pointer; transition: 0.3s; display: flex; justify-content: center; align-items: center; }
+        .search-btn:hover { background: var(--theme-color-light); transform: scale(1.05); }
+
+        .autocomplete-items { position: absolute; top: calc(100% + 8px); left: 0; right: 0; background: rgba(15, 32, 39, 0.95); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 15px; box-shadow: 0 15px 35px rgba(0,0,0,0.6), inset 0 0 15px rgba(255,255,255,0.05); max-height: 320px; overflow-y: auto; z-index: 1000; display: none; flex-direction: column; padding: 8px; gap: 4px; }
+        .autocomplete-items::-webkit-scrollbar { width: 6px; } .autocomplete-items::-webkit-scrollbar-thumb { background: var(--theme-color); border-radius: 10px; }
+        .autocomplete-item { padding: 12px 15px; color: #fff; border-radius: 10px; font-size: 1.15rem; cursor: pointer; transition: all 0.2s; font-weight: bold; letter-spacing: 1px; display: flex; align-items: center; justify-content: space-between; border: 1px solid transparent; }
+        .autocomplete-item .route-part { display: flex; align-items: center; }
+        .autocomplete-item span.icon { margin-right: 12px; font-size: 1.1rem; opacity: 0.8; }
+        .autocomplete-item span.hl { color: var(--theme-color-light); text-shadow: 0 0 8px var(--theme-color-glow); }
+        .autocomplete-item .desc-part { font-size: 0.85rem; color: #aaaaaa; font-weight: normal; margin-left: 10px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+        .autocomplete-item:hover, .autocomplete-item.active { background: rgba(255, 255, 255, 0.1); transform: translateX(6px); border-color: rgba(255,255,255,0.2); box-shadow: inset 0 0 10px rgba(255,255,255,0.05); }
+        .autocomplete-item:hover .desc-part, .autocomplete-item.active .desc-part { color: #dddddd; }
+
+        .bound-buttons-container { display: flex; gap: 8px; margin-bottom: 15px; justify-content: center; min-height: 40px; }
+        .bound-btn { flex: 1; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.2); color: #dddddd; padding: 8px; border-radius: 12px; font-size: 0.95rem; cursor: pointer; transition: all 0.3s; text-align: center; line-height: 1.3; display: flex; align-items: center; justify-content: center; }
+        .bound-btn strong { font-size: 1.05rem; margin: 0 4px; color: #ffffff; }
+        .bound-btn:hover { background: rgba(255, 255, 255, 0.15); color: #ffffff; transform: translateY(-2px); }
+        .bound-btn.active { background: var(--theme-color); color: #ffffff; border-color: var(--theme-color-light); box-shadow: 0 5px 15px var(--theme-color-glow); }
+        .bound-btn.active strong { color: #ffffff; }
+
+        .stop-list { flex-grow: 1; overflow-y: auto; display: flex; flex-direction: column; padding-right: 8px; background: rgba(0,0,0,0.2); border-radius: 15px; padding: 10px; }
+        .stop-list::-webkit-scrollbar { width: 5px; } .stop-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 10px; }
+        .stop-item { display: flex; align-items: center; padding: 14px 10px; cursor: pointer; border-bottom: 1px solid rgba(255, 255, 255, 0.1); transition: all 0.3s ease; border-left: 4px solid transparent; }
+        .stop-item:last-child { border-bottom: none; }
+        .stop-item:hover { background: rgba(255, 255, 255, 0.08); padding-left: 15px; }
+        .stop-item.active { background: rgba(255, 255, 255, 0.15); border-left: 4px solid #fff; padding-left: 15px; }
+        .stop-seq { background: rgba(255, 255, 255, 0.1); border-radius: 50%; min-width: 26px; height: 26px; display: flex; justify-content: center; align-items: center; font-weight: bold; margin-right: 15px; font-size: 0.85rem; color: #ccc; transition: 0.3s; }
+        .stop-item.active .stop-seq { background: #fff; color: #000; box-shadow: 0 0 10px rgba(255, 255, 255, 0.5); }
+        .stop-name-text { font-size: 1.1rem; color: #dddddd; transition: 0.3s; }
+        .stop-item.active .stop-name-text { color: #ffffff; font-weight: bold; }
+
+        /* 中間：預報面板 */
+        .middle-main-panel { flex: 1; padding: 25px 25px 15px 25px; display: flex; flex-direction: column; }
+        .controls { position: absolute; top: 20px; right: 35px; display: flex; gap: 12px; z-index: 20; }
+        .icon-btn-ctrl { background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); color: white; width: 45px; height: 45px; border-radius: 50%; cursor: pointer; transition: all 0.3s ease; display: flex; justify-content: center; align-items: center; }
+        .icon-btn-ctrl:hover { background: rgba(255, 255, 255, 0.25); transform: scale(1.1); box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        #color-picker { position: absolute; opacity: 0; width: 0; height: 0; }
+
+        .header { text-align: center; margin-bottom: 10px; border-bottom: 2px solid rgba(255, 255, 255, 0.1); padding-bottom: 10px; }
+        .route-header { display: flex; align-items: center; justify-content: center; margin-bottom: 5px; }
+        .route-number { font-size: 4.5rem; font-weight: 900; color: #ff3b30; text-shadow: 0 4px 20px rgba(255, 59, 48, 0.5); line-height: 1; letter-spacing: -2px; }
+        .middle-stop-name { font-size: 2rem; font-weight: 700; color: #ffffff; letter-spacing: 2px; margin-top: 5px; }
+        .dest-name { font-size: 1rem; color: #bbbbbb; margin-top: 5px; background: rgba(0,0,0,0.3); display: inline-block; padding: 4px 15px; border-radius: 20px; }
+
+        .prev-stop-tracker { display: inline-flex; align-items: center; background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.1); padding: 6px 15px; border-radius: 30px; margin-top: 10px; box-shadow: inset 0 2px 10px rgba(0,0,0,0.2); transition: all 0.3s ease; }
+        .prev-stop-label { color: #aaaaaa; font-size: 0.9rem; margin-right: 8px; }
+        .prev-stop-name { color: #ffffff; font-weight: bold; font-size: 1rem; margin-right: 12px; }
+        .prev-stop-eta-badge { background: rgba(255, 204, 0, 0.2); color: #ffcc00; border: 1px solid rgba(255, 204, 0, 0.4); padding: 3px 8px; border-radius: 20px; font-weight: bold; font-size: 0.9rem; display: flex; align-items: center; gap: 6px; }
+        .live-dot { width: 8px; height: 8px; background-color: #ffcc00; border-radius: 50%; animation: pulse 1.5s infinite; }
+        
+        .eta-list-container { flex-grow: 1; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        #main-eta-container { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; max-width: 600px; }
+
+        /* ETA 動畫特效 */
+        .eta-item.first { width: 100%; max-width: 450px; padding: 15px 20px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; border-radius: 20px; margin-bottom: 5px; transition: background 0.5s, border-color 0.5s; }
+        .eta-item.first.green { background: #34c759; border: 2px solid #4cd964; animation: breatheGreen 2.5s ease-in-out infinite; }
+        @keyframes breatheGreen { 0% { box-shadow: 0 10px 25px rgba(52, 199, 89, 0.3); background: #2eb04f; } 50% { box-shadow: 0 15px 45px rgba(52, 199, 89, 0.8), 0 0 20px rgba(52, 199, 89, 0.5); background: #3add64; border-color: #5fff83; } 100% { box-shadow: 0 10px 25px rgba(52, 199, 89, 0.3); background: #2eb04f; } }
+        .eta-item.first.yellow { background: #ffcc00; border: 2px solid #ffdb4d; animation: breatheYellow 2s ease-in-out infinite; }
+        @keyframes breatheYellow { 0% { box-shadow: 0 10px 25px rgba(255, 204, 0, 0.3); background: #e6b800; } 50% { box-shadow: 0 15px 45px rgba(255, 204, 0, 0.8), 0 0 20px rgba(255, 204, 0, 0.5); background: #ffcc00; border-color: #ffe680; } 100% { box-shadow: 0 10px 25px rgba(255, 204, 0, 0.3); background: #e6b800; } }
+        .eta-item.first.red { background: #ff3b30; border: 2px solid #ff6961; animation: breatheRed 1.2s ease-in-out infinite; }
+        @keyframes breatheRed { 0% { box-shadow: 0 10px 25px rgba(255, 59, 48, 0.3); background: #e6352b; } 50% { box-shadow: 0 15px 45px rgba(255, 59, 48, 0.9), 0 0 25px rgba(255, 59, 48, 0.6); background: #ff473d; border-color: #ff8a84; } 100% { box-shadow: 0 10px 25px rgba(255, 59, 48, 0.3); background: #e6352b; } }
+        
+        .eta-item.first .eta-time-container { margin-bottom: 5px; }
+        .eta-item.first .eta-time { font-size: 4rem; font-weight: 800; color: #ffffff; text-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); }
+        .eta-item.first .eta-time.text-mode { font-size: 2.5rem; }
+        .eta-item.first .eta-unit { font-size: 1.2rem; color: #ffffff; font-weight: bold; margin-left: 5px; text-shadow: 0 2px 10px rgba(0,0,0,0.3); }
+        .eta-item.first .eta-remark { font-size: 1rem; color: #ffffff; background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255,255,255,0.2); padding: 4px 12px; border-radius: 15px; display: flex; align-items: center; gap: 8px; font-weight: bold; }
+
+        .sub-eta-container { display: flex; flex-direction: row; justify-content: center; gap: 12px; width: 100%; max-width: 450px; }
+        .eta-item:not(.first) { flex: 1; min-height: 85px; background: rgba(255, 255, 255, 0.08); border-radius: 18px; border: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 12px 10px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); transition: transform 0.3s; text-align: center; }
+        .eta-item:not(.first):hover { transform: translateY(-3px); background: rgba(255, 255, 255, 0.12); }
+        .eta-item:not(.first) .eta-time-container { display: flex; align-items: baseline; }
+        .eta-item:not(.first) .eta-time { font-size: 2rem; font-weight: 800; color: #ffffff; text-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+        .eta-item:not(.first) .eta-time.text-mode { font-size: 1.4rem; }
+        .eta-item:not(.first) .eta-unit { font-size: 0.9rem; color: #dddddd; margin-left: 3px; }
+        .eta-item:not(.first) .eta-remark { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 5px; }
+        .eta-item:not(.first) .exact-time { font-size: 0.85rem; color: #aaaaaa; }
+        .eta-item:not(.first) .remark-text { font-size: 0.8rem; color: #ffcc00; background: rgba(0,0,0,0.3); padding: 2px 6px; border-radius: 6px; }
+
+        .footer { margin-top: auto; padding-top: 15px; display: flex; justify-content: space-between; align-items: center; color: #999999; font-size: 0.85rem; }
+
+        /* 同站其他路線面板 */
+        .other-routes-panel { flex: none; height: 26%; min-height: 160px; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+        .other-routes-header { font-size: 0.9rem; color: #aaaaaa; text-align: center; letter-spacing: 1px; font-weight: bold; width: 100%; border-bottom: 1px dashed rgba(255,255,255,0.2); padding: 12px 20px 10px 20px; background: rgba(0,0,0,0.1); flex-shrink: 0; }
+        .other-routes-scroll-area { flex-grow: 1; overflow-y: auto; padding: 12px 20px; display: flex; flex-direction: column; align-items: center; }
+        .other-routes-scroll-area::-webkit-scrollbar { width: 5px; } 
+        .other-routes-scroll-area::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 10px; }
+        
+        .other-routes-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 10px; width: 100%; max-width: 100%; }
+        .other-route-card { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px; padding: 8px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: 0.2s; cursor: pointer; text-align: center; }
+        .other-route-card:hover { background: rgba(255, 255, 255, 0.15); transform: translateY(-2px); border-color: var(--theme-color-light); box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+        .other-route-card-top { display: flex; align-items: center; justify-content: center; gap: 4px; margin-bottom: 4px; width: 100%; }
+        .other-route-card-num { background: rgba(255, 255, 255, 0.15); color: #fff; padding: 1px 4px; border-radius: 4px; font-weight: bold; font-size: 0.85rem; border: 1px solid rgba(255,255,255,0.2); }
+        .other-route-card-dest { font-size: 0.75rem; color: #cccccc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70px; }
+        .other-route-card-bottom { display: flex; align-items: baseline; gap: 2px; }
+        .other-route-card-time { font-size: 1.4rem; font-weight: 800; line-height: 1; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }
+        .other-route-card-unit { font-size: 0.75rem; color: #888888; }
+
+        /* 右側地圖與光束特效 */
+        #leaflet-map { width: 100%; height: 100%; border-radius: 30px; z-index: 1; }
+        .map-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); z-index: 10; display: flex; flex-direction: column; justify-content: center; align-items: center; font-size: 1.5rem; font-weight: bold; color: #fff; transition: opacity 0.5s; pointer-events: none; }
+        .map-loading-text { margin-top: 15px; font-size: 1.1rem; color: var(--theme-color-light); animation: pulse 1.5s infinite; }
+        .loader-container { width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 100px; color: white; font-size: 1.1rem; text-align: center; }
+        .loader-spinner { border: 4px solid rgba(255,255,255,0.1); border-top: 4px solid var(--theme-color-light); border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin-bottom: 15px; }
+        .leaflet-container * { box-sizing: content-box; }
+        .custom-tooltip { background: rgba(0,0,0,0.8); color: white; border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; font-family: 'SF Pro TC', sans-serif; font-size: 1rem; }
+        .custom-tooltip.leaflet-tooltip-top:before { border-top-color: rgba(0,0,0,0.8); }
+        
+        .bus-tooltip { background: var(--theme-color); color: #fff; border: 2px solid #fff; font-weight: bold; border-radius: 15px; padding: 6px 12px; font-size: 1rem; box-shadow: 0 5px 15px rgba(0,0,0,0.5); text-align: center; line-height: 1.4; white-space: nowrap; transition: 0.3s; }
+        .bus-tooltip.leaflet-tooltip-bottom:before { border-bottom-color: var(--theme-color); }
+        .bus-tooltip.passed-bus { background: #333333; color: #aaaaaa; border-color: #555555; box-shadow: 0 2px 8px rgba(0,0,0,0.6); font-weight: normal; }
+        .bus-tooltip.passed-bus.leaflet-tooltip-bottom:before { border-bottom-color: #333333; }
+
+        /* ========================================================
+           ✨ 3秒間隔發射：地圖路線 光束流動特效 
+           ======================================================== */
+        @keyframes shootBeam {
+            0% { stroke-dashoffset: var(--beam-start); }
+            100% { stroke-dashoffset: var(--beam-end); }
+        }
+        .light-beam {
+            stroke-linecap: round;
+            filter: drop-shadow(0 0 5px #ffffff) drop-shadow(0 0 10px #66ffff);
+            animation-name: shootBeam;
+            animation-timing-function: linear;
+            animation-iteration-count: infinite;
+        }
+
+        @media (max-width: 1024px) {
+            body { overflow-y: auto; } 
+            .layout-wrapper { flex-direction: column; height: auto; min-height: 100vh; padding: 15px; gap: 15px; }
+            .left-column, .middle-column { flex: none; display: flex; flex-direction: column; gap: 15px; }
+            .left-main-panel { height: 45vh; padding: 20px; }
+            .middle-main-panel { min-height: 50vh; }
+            .other-routes-panel { height: auto; min-height: 200px; }
+            .right-panel { flex: none; height: 60vh; min-height: 400px; }
+            .map-toggle-btn { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="layout-wrapper" id="main-layout">
+        
+        <!-- 左側直欄 -->
+        <div class="left-column">
+            <!-- 獨立面板 1：時鐘 -->
+            <div class="panel clock-panel">
+                <div class="clock-time" id="clock-time">00:00:00</div>
+                <div class="clock-date" id="clock-date">YYYY年MM月DD日 星期X</div>
+            </div>
+
+            <!-- 獨立面板 2：路線搜尋與車站清單 -->
+            <div class="panel left-main-panel">
+                <div class="search-container">
+                    <div class="input-wrapper">
+                        <input type="text" id="route-input" class="search-input" placeholder="輸入路線 (例: 74X, 272A)" value="272A" autocomplete="off">
+                        <div id="autocomplete-list" class="autocomplete-items"></div>
+                    </div>
+                    <button id="search-btn" class="search-btn" title="搜尋路線">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    </button>
+                </div>
+                
+                <div class="bound-buttons-container" id="bound-buttons">
+                    <div style="color: #aaaaaa; font-size: 0.95rem; text-align: center; width: 100%;">請搜尋路線...</div>
+                </div>
+
+                <div class="stop-list" id="stop-list">
+                    <div class="loader-container"><div class="loader-spinner"></div></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 中間直欄 -->
+        <div class="middle-column">
+            <!-- 隱藏/展開 地圖切換按鈕 -->
+            <div class="map-toggle-btn" id="map-toggle-btn" title="收起 / 展開地圖">
+                <span class="arrow-icon">▶</span>
+            </div>
+
+            <!-- 獨立面板 3：主要路線預報 -->
+            <div class="panel middle-main-panel">
+                <div class="controls">
+                    <label for="color-picker" class="icon-btn-ctrl" title="更改背景顏色">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
+                    </label>
+                    <input type="color" id="color-picker" value="#2c5364">
+                    <button class="icon-btn-ctrl" id="fs-btn" title="切換全螢幕">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                    </button>
+                </div>
+
+                <div class="header">
+                    <div class="route-header">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#ff3b30" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 15px; filter: drop-shadow(0 4px 10px rgba(255, 59, 48, 0.4));"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg>
+                        <div class="route-number" id="middle-route-num">272A</div>
+                    </div>
+                    <div class="middle-stop-name" id="middle-stop-name">載入中...</div>
+                    <div style="display:flex; justify-content:center; align-items:center; flex-wrap:wrap;">
+                        <div class="dest-name" id="dest-name">方向資料載入中...</div>
+                    </div>
+                    <div style="display:flex; justify-content:center;">
+                        <div class="prev-stop-tracker" id="prev-stop-tracker" style="display: none;">
+                            <span class="prev-stop-label">上一站 ➔</span>
+                            <span class="prev-stop-name" id="prev-stop-name">載入中...</span>
+                            <div class="prev-stop-eta-badge"><div class="live-dot" id="live-dot"></div><span id="prev-stop-eta-text">查詢中...</span></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="eta-list-container">
+                    <div id="main-eta-container">
+                        <div class="loader-container">
+                            <div class="loader-spinner"></div>
+                            <div>請先搜尋並選擇車站...</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="footer">
+                    <div id="last-update">系統初始化中...</div>
+                    <div>自動更新：每 20 秒</div>
+                </div>
+            </div>
+
+            <!-- 獨立面板 4：同站其他路線預報 -->
+            <div class="panel other-routes-panel" id="other-routes-panel">
+                <div class="other-routes-header" id="other-routes-header">📍 同站 / 總站其他路線</div>
+                <div class="other-routes-scroll-area" id="other-routes-scroll-area">
+                    <div class="loader-container" style="color: #aaaaaa; font-size: 1rem; min-height: 50px;">等待車站資訊...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右面板：實時地圖 -->
+        <div class="panel right-panel" id="right-map-panel">
+            <div class="map-overlay" id="map-overlay">
+                <div>📡 構建全線地圖軌跡中...</div>
+                <div class="map-loading-text" id="map-loading-text">正在運算真實路徑...</div>
+            </div>
+            <div id="leaflet-map"></div>
+        </div>
+    </div>
+
+    <script>
+        // --- 核心全域變數 (完美還原) ---
+        let isInitialLoad = true;
+        let currentRoute = '272A';
+        let currentBound = 'outbound'; 
+        let targetStopId = null;
+        let targetStopIdx = -1; 
+        let prevStopId = null;
+        let routeStopsData = []; 
+        let allValidRoutes = []; 
+        let stopNameToIds = new Map(); 
+        let allStopsMap = new Map();   
+        let lastAllETAs = []; 
+        let map = null;
+        let routeLayerGroup = null;
+        let busLayerGroup = null;
+        let stopMarkers = []; 
+        let etaInterval = null;
+        let beamPolyline = null; // 光束物件
+
+        // --- 主題顏色控制 ---
+        function adjustColor(hex, amount) {
+            let usePound = false;
+            if (hex[0] == "#") { hex = hex.slice(1); usePound = true; }
+            let num = parseInt(hex, 16);
+            let r = (num >> 16) + amount;
+            if (r > 255) r = 255; else if (r < 0) r = 0;
+            let b = ((num >> 8) & 0x00FF) + amount;
+            if (b > 255) b = 255; else if (b < 0) b = 0;
+            let g = (num & 0x0000FF) + amount;
+            if (g > 255) g = 255; else if (g < 0) g = 0;
+            return (usePound ? "#" : "") + (g | (b << 8) | (r << 16)).toString(16).padStart(6, '0');
+        }
+
+        const colorPicker = document.getElementById('color-picker');
+        const savedColor = localStorage.getItem('userBgColor') || '#2c5364'; 
+        
+        function applyCustomColor(hex) {
+            document.documentElement.style.setProperty('--theme-color', hex);
+            document.documentElement.style.setProperty('--theme-color-light', adjustColor(hex, 30));
+            document.documentElement.style.setProperty('--theme-color-dark', adjustColor(hex, -30));
+            
+            let r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+            document.documentElement.style.setProperty('--theme-color-glow', `rgba(${r}, ${g}, ${b}, 0.5)`);
+            
+            document.body.style.animation = 'none';
+            document.body.style.background = `linear-gradient(135deg, #0f2027, #203a43, var(--theme-color), #141e30)`;
+            localStorage.setItem('userBgColor', hex);
+        }
+        
+        applyCustomColor(savedColor);
+        colorPicker.value = savedColor;
+        colorPicker.addEventListener('input', (e) => applyCustomColor(e.target.value));
+
+        // --- 地圖收起/展開與全螢幕 ---
+        document.getElementById('map-toggle-btn').addEventListener('click', () => {
+            const layout = document.getElementById('main-layout');
+            layout.classList.toggle('map-hidden');
+            if (!layout.classList.contains('map-hidden')) {
+                setTimeout(() => { if (map) map.invalidateSize(); }, 400);
+            }
+        });
+        document.getElementById('fs-btn').addEventListener('click', () => { 
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(e=>console.log(e)); 
+            else document.exitFullscreen(); 
+        });
+
+        // --- 時鐘更新 ---
+        function updateRealTimeClock() {
+            const now = new Date();
+            const days = ['日', '一', '二', '三', '四', '五', '六'];
+            document.getElementById('clock-time').innerText = now.toLocaleTimeString('zh-HK', { hour12: false });
+            document.getElementById('clock-date').innerText = `${now.getFullYear()}年${String(now.getMonth()+1).padStart(2,'0')}月${String(now.getDate()).padStart(2,'0')}日 星期${days[now.getDay()]}`;
+        }
+        setInterval(updateRealTimeClock, 1000);
+        updateRealTimeClock();
+
+        function cleanStopName(name) { return name ? name.replace(/\s*[\(（].*?[\)）]\s*/g, '').trim() : ''; }
+
+        // --- API 抓取邏輯 ---
+        async function fetchAllValidRoutes() {
+            try {
+                const res = await fetch('https://data.etabus.gov.hk/v1/transport/kmb/route/');
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json && json.data) {
+                        const routeMap = new Map();
+                        json.data.filter(r => r.service_type === "1").forEach(r => {
+                            if (!routeMap.has(r.route)) routeMap.set(r.route, { out: null, in: null });
+                            if (r.bound === 'O') routeMap.get(r.route).out = r;
+                            if (r.bound === 'I') routeMap.get(r.route).in = r;
+                        });
+
+                        allValidRoutes = [];
+                        routeMap.forEach((bounds, route) => {
+                            let desc = "";
+                            let orig = cleanStopName(bounds.out ? bounds.out.orig_tc : (bounds.in ? bounds.in.orig_tc : ""));
+                            let dest = cleanStopName(bounds.out ? bounds.out.dest_tc : (bounds.in ? bounds.in.dest_tc : ""));
+                            if (bounds.out && bounds.in) desc = `${orig} ⇄ ${dest}`;
+                            else if (bounds.out) desc = `${orig} ↺ ${dest}`;
+                            else if (bounds.in) desc = `${orig} ➔ ${dest}`;
+                            allValidRoutes.push({ route: route, desc: desc });
+                        });
+                        allValidRoutes.sort((a, b) => a.route.localeCompare(b.route, undefined, {numeric: true, sensitivity: 'base'}));
+                    }
+                }
+            } catch (e) {}
+        }
+
+        async function fetchAllStops() {
+            try {
+                const res = await fetch('https://data.etabus.gov.hk/v1/transport/kmb/stop');
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json && json.data) {
+                        json.data.forEach(s => {
+                            const cleanName = cleanStopName(s.name_tc);
+                            allStopsMap.set(s.stop, cleanName);
+                            if (!stopNameToIds.has(cleanName)) stopNameToIds.set(cleanName, []);
+                            if (!stopNameToIds.get(cleanName).includes(s.stop)) stopNameToIds.get(cleanName).push(s.stop);
+                        });
+                    }
+                }
+            } catch (e) {}
+        }
+
+        // --- 路線搜尋與自動完成 ---
+        const searchInput = document.getElementById('route-input');
+        const autocompleteList = document.getElementById('autocomplete-list');
+        let currentFocus = -1;
+
+        searchInput.addEventListener('input', function() {
+            let val = this.value.toUpperCase();
+            closeAllLists();
+            if (!val) return;
+            
+            currentFocus = -1;
+            autocompleteList.style.display = 'flex';
+            
+            let matches = allValidRoutes.filter(r => r.route.startsWith(val));
+            if (matches.length < 5) {
+                const containsMatches = allValidRoutes.filter(r => r.route.includes(val) && !r.route.startsWith(val));
+                matches = matches.concat(containsMatches);
+            }
+            matches = matches.slice(0, 15);
+
+            if (matches.length === 0) {
+                autocompleteList.innerHTML = `<div style="padding: 12px; color: #aaa; text-align: center; font-size: 0.95rem;">無匹配路線</div>`;
+                return;
+            }
+
+            matches.forEach(matchObj => {
+                const matchRoute = matchObj.route;
+                const matchDesc = matchObj.desc;
+                const div = document.createElement('div');
+                div.className = 'autocomplete-item';
+                const regex = new RegExp(`(${val})`, 'gi');
+                const highlightedText = matchRoute.replace(regex, `<span class="hl">$1</span>`);
+                
+                div.innerHTML = `
+                    <div class="route-part"><span class="icon">🚌</span><span style="min-width: 50px;">${highlightedText}</span></div>
+                    <div class="desc-part" title="${matchDesc}">${matchDesc}</div>
+                `;
+                div.addEventListener('click', function() {
+                    searchInput.value = matchRoute;
+                    closeAllLists();
+                    document.getElementById('search-btn').click();
+                });
+                autocompleteList.appendChild(div);
+            });
+        });
+
+        searchInput.addEventListener('keydown', function(e) {
+            let items = autocompleteList.getElementsByClassName('autocomplete-item');
+            if (e.key === 'ArrowDown') { currentFocus++; addActive(items); } 
+            else if (e.key === 'ArrowUp') { currentFocus--; addActive(items); } 
+            else if (e.key === 'Enter') {
+                e.preventDefault();
+                if (currentFocus > -1 && items.length > 0) items[currentFocus].click();
+                else { document.getElementById('search-btn').click(); closeAllLists(); }
+            }
+        });
+
+        function addActive(items) {
+            if (!items || items.length === 0) return false;
+            removeActive(items);
+            if (currentFocus >= items.length) currentFocus = 0;
+            if (currentFocus < 0) currentFocus = items.length - 1;
+            items[currentFocus].classList.add('active');
+            items[currentFocus].scrollIntoView({ block: "nearest" });
+        }
+        function removeActive(items) { for (let i = 0; i < items.length; i++) items[i].classList.remove('active'); }
+        function closeAllLists() { autocompleteList.innerHTML = ''; autocompleteList.style.display = 'none'; }
+        document.addEventListener('click', function(e) { if (e.target !== searchInput && e.target !== autocompleteList) closeAllLists(); });
+
+        document.getElementById('search-btn').addEventListener('click', () => {
+            const input = document.getElementById('route-input').value.trim().toUpperCase();
+            if (!input) return;
+            closeAllLists();
+
+            const isValid = allValidRoutes.some(r => r.route === input);
+            if (allValidRoutes.length > 0 && !isValid) {
+                document.getElementById('middle-route-num').innerText = "❌";
+                document.getElementById('dest-name').style.display = "none";
+                document.getElementById('middle-stop-name').innerText = "路線無效";
+                document.getElementById('bound-buttons').innerHTML = `<div style="color: #ff3b30; font-size: 1rem; text-align: center; width: 100%;">您輸入的「${input}」不存在</div>`;
+                document.getElementById('stop-list').innerHTML = `<div style="text-align:center; margin-top:20px; color:#ff3b30; font-size:1.1rem;">⚠️ 請確認輸入正確的號碼</div>`;
+                document.getElementById('main-eta-container').innerHTML = `<div class="loader-container">無效查詢</div>`;
+                document.getElementById('other-routes-header').innerText = `📍 同站 / 總站其他路線`;
+                document.getElementById('other-routes-scroll-area').innerHTML = `<div class="loader-container" style="color:#aaa; font-size: 1rem;">無效查詢</div>`;
+                if (etaInterval) clearInterval(etaInterval);
+                return;
+            }
+
+            document.getElementById('dest-name').style.display = "inline-block";
+            currentRoute = input;
+            currentBound = 'outbound'; 
+            loadRouteData();
+        });
+
+        async function fetchRouteDestinations(route) {
+            let outDest = null; let inDest = null;
+            try {
+                const resOut = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/route/${route}/outbound/1`);
+                if (resOut.ok) { const jsonOut = await resOut.json(); if (jsonOut && jsonOut.data && jsonOut.data.dest_tc) outDest = jsonOut.data.dest_tc; }
+            } catch (e) {}
+            try {
+                const resIn = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/route/${route}/inbound/1`);
+                if (resIn.ok) { const jsonIn = await resIn.json(); if (jsonIn && jsonIn.data && jsonIn.data.dest_tc) inDest = jsonIn.data.dest_tc; }
+            } catch (e) {}
+
+            if (!outDest && !inDest) {
+                try {
+                    const resAll = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/route/`);
+                    if (resAll.ok) {
+                        const jsonAll = await resAll.json();
+                        if (jsonAll && jsonAll.data) {
+                            const routes = jsonAll.data.filter(r => r.route === route && r.service_type === "1");
+                            const outRoute = routes.find(r => r.bound === "O");
+                            const inRoute = routes.find(r => r.bound === "I");
+                            if (outRoute) outDest = outRoute.dest_tc;
+                            if (inRoute) inDest = inRoute.dest_tc;
+                        }
+                    }
+                } catch(e) {}
+            }
+            return { outbound: outDest, inbound: inDest };
+        }
+
+        function renderBoundButtons(destInfo) {
+            const container = document.getElementById('bound-buttons');
+            container.innerHTML = '';
+            
+            if (!destInfo.outbound && !destInfo.inbound) {
+                container.innerHTML = `<div style="color: #ff3b30; font-size: 0.95rem; text-align: center; width: 100%;">路線無效或無法取得資料</div>`;
+                return;
+            }
+
+            if (destInfo.outbound && destInfo.inbound) {
+                const outBtn = document.createElement('button');
+                outBtn.className = `bound-btn ${currentBound === 'outbound' ? 'active' : ''}`;
+                outBtn.innerHTML = `往 <strong>${cleanStopName(destInfo.outbound)}</strong> 方向`;
+                outBtn.onclick = () => { if (currentBound !== 'outbound') { currentBound = 'outbound'; loadRouteData(); } };
+
+                const inBtn = document.createElement('button');
+                inBtn.className = `bound-btn ${currentBound === 'inbound' ? 'active' : ''}`;
+                inBtn.innerHTML = `往 <strong>${cleanStopName(destInfo.inbound)}</strong> 方向`;
+                inBtn.onclick = () => { if (currentBound !== 'inbound') { currentBound = 'inbound'; loadRouteData(); } };
+
+                container.appendChild(outBtn);
+                container.appendChild(inBtn);
+            } else {
+                const boundName = destInfo.outbound ? destInfo.outbound : destInfo.inbound;
+                const activeBoundStr = destInfo.outbound ? 'outbound' : 'inbound';
+                currentBound = activeBoundStr; 
+                
+                container.innerHTML = `<div style="color: #dddddd; font-size: 1rem; text-align: center; width: 100%; background: rgba(255,255,255,0.05); padding: 8px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.2);">往 <strong style="color: #ffffff;">${cleanStopName(boundName)}</strong> 方向 (循環線/單向)</div>`;
+            }
+        }
+
+        async function loadRouteData() {
+            document.getElementById('stop-list').innerHTML = `<div class="loader-container"><div class="loader-spinner"></div></div>`;
+            document.getElementById('bound-buttons').innerHTML = `<div style="color: #aaaaaa; font-size: 0.95rem; text-align: center; width: 100%;">正在搜尋 ${currentRoute}...</div>`;
+            document.getElementById('other-routes-header').innerText = `📍 同站 / 總站其他路線`;
+            document.getElementById('other-routes-scroll-area').innerHTML = `<div class="loader-container" style="color: var(--theme-color-light); font-size: 1rem; min-height: 50px; animation: pulse 1.5s infinite;">等待車站資訊...</div>`;
+            
+            if (etaInterval) clearInterval(etaInterval);
+
+            const destInfo = await fetchRouteDestinations(currentRoute);
+
+            try {
+                let res = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/route-stop/${currentRoute}/${currentBound}/1`);
+                let data = await res.json();
+                
+                // 更安全的判斷機制，避免 API 回傳異常
+                if (!data || !data.data || data.data.length === 0) {
+                    if (currentBound === 'outbound' && destInfo.inbound) {
+                        currentBound = 'inbound';
+                        res = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/route-stop/${currentRoute}/${currentBound}/1`);
+                        data = await res.json();
+                    }
+                }
+
+                if (!data || !data.data || data.data.length === 0) throw new Error("無路線資料");
+                
+                const stops = data.data;
+                const promises = stops.map(s => fetch(`https://data.etabus.gov.hk/v1/transport/kmb/stop/${s.stop}`).then(r => r.json()));
+                const stopDetails = await Promise.all(promises);
+                
+                routeStopsData = []; 
+                for (let i = 0; i < stopDetails.length; i++) {
+                    if (stopDetails[i] && stopDetails[i].data) {
+                        const sData = stopDetails[i].data;
+                        routeStopsData.push({ id: sData.stop, name: cleanStopName(sData.name_tc), lat: sData.lat, lng: sData.long });
+                    }
+                }
+                
+                document.getElementById('middle-route-num').innerText = currentRoute;
+                renderBoundButtons(destInfo);
+                renderStopList();
+                
+                document.getElementById('map-overlay').style.opacity = '1';
+                await drawFullMapRoute();
+
+                let defaultIdx = 0; 
+                if (isInitialLoad && currentRoute === '272A') {
+                    const pakYinIdx = routeStopsData.findIndex(s => s.name.includes('博研路'));
+                    if (pakYinIdx !== -1) {
+                        defaultIdx = pakYinIdx;
+                    }
+                }
+                
+                isInitialLoad = false; 
+                selectStop(defaultIdx); 
+
+            } catch (e) {
+                console.error(e);
+                document.getElementById('stop-list').innerHTML = `<div style="text-align:center; margin-top:20px; color:#ff3b30;">❌ 找不到該路線資訊</div>`;
+                document.getElementById('main-eta-container').innerHTML = `<div class="loader-container">無資料</div>`;
+                document.getElementById('other-routes-scroll-area').innerHTML = `<div class="loader-container" style="color:#aaa; font-size: 1rem; min-height: 50px;">無資料</div>`;
+                document.getElementById('bound-buttons').innerHTML = `<div style="color: #ff3b30; font-size: 0.95rem; text-align: center; width: 100%;">查無此號碼，請確認</div>`;
+            }
+        }
+
+        function renderStopList() {
+            const list = document.getElementById('stop-list');
+            list.innerHTML = '';
+            routeStopsData.forEach((s, idx) => {
+                const item = document.createElement('div');
+                item.className = 'stop-item';
+                item.id = `stop-item-${idx}`;
+                item.onclick = () => selectStop(idx);
+                item.innerHTML = `<div class="stop-seq">${idx + 1}</div><div class="stop-name-text">${s.name}</div>`;
+                list.appendChild(item);
+            });
+        }
+
+        async function selectStop(idx) {
+            document.querySelectorAll('.stop-item').forEach(el => el.classList.remove('active'));
+            const selectedItem = document.getElementById(`stop-item-${idx}`);
+            if (selectedItem) {
+                selectedItem.classList.add('active');
+                setTimeout(() => selectedItem.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 100);
+            }
+
+            targetStopIdx = idx;
+            targetStopId = routeStopsData[idx].id;
+            
+            document.getElementById('middle-stop-name').innerText = routeStopsData[idx].name;
+            document.getElementById('dest-name').innerText = "載入方向...";
+
+            if (idx > 0) {
+                prevStopId = routeStopsData[idx-1].id;
+                document.getElementById('prev-stop-tracker').style.display = 'inline-flex';
+                document.getElementById('prev-stop-name').innerText = routeStopsData[idx-1].name;
+                document.getElementById('prev-stop-eta-text').innerText = "查詢中...";
+            } else {
+                prevStopId = null;
+                document.getElementById('prev-stop-tracker').style.display = 'none';
+            }
+
+            stopMarkers.forEach((marker, i) => {
+                let isTarget = (i === targetStopIdx);
+                let color = isTarget ? '#ff3b30' : '#ffffff';
+                let radius = isTarget ? 9 : 4;
+                marker.setStyle({ radius: radius, color: color, fillOpacity: 1, opacity: 1 });
+                if (isTarget) marker.bringToFront();
+            });
+
+            if (map && routeStopsData[idx]) {
+                map.panTo([routeStopsData[idx].lat, routeStopsData[idx].lng]);
+            }
+
+            updateETAs();
+            if (etaInterval) clearInterval(etaInterval);
+            etaInterval = setInterval(updateETAs, 20000);
+        }
+
+        async function fetchRealRoute(stops) {
+            if (stops.length < 2) return stops.map(s => [s.lat, s.lng]);
+            let sampledStops = stops;
+            if (stops.length > 60) {
+                const step = Math.ceil(stops.length / 50);
+                sampledStops = stops.filter((s, i) => i === 0 || i === stops.length - 1 || i % step === 0);
+            }
+            const coords = sampledStops.map(s => `${s.lng},${s.lat}`).join(';');
+            const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
+            try {
+                const res = await fetch(url);
+                const data = await res.json();
+                if (data.routes && data.routes.length > 0) return data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+            } catch (e) {}
+            return stops.map(s => [s.lat, s.lng]); 
+        }
+
+        // ==========================================
+        // ✨ 新增：完美運作的光束動態計算 (3秒間隔發射)
+        // ==========================================
+        function updateBeam() {
+            if (!beamPolyline || !beamPolyline._path) return;
+            let pathEl = beamPolyline._path;
+            let length = pathEl.getTotalLength();
+            if (length === 0) return;
+            
+            // 1. 基礎參數設定
+            const beamLength = Math.max(40, Math.min(150, length * 0.4)); // 智慧調整光束長度
+            const speed = 600;     // 飛行速度 (每秒 600px)
+            const pauseTime = 3;   // ⚡ 抵達終點後休息的秒數
+            
+            // 2. 距離與時間計算
+            const activeDistance = length + beamLength; 
+            const pauseDistance = pauseTime * speed;    
+            const totalDuration = (activeDistance + pauseDistance) / speed; 
+            
+            // 3. 寫入 CSS 變數控制動畫起迄點
+            pathEl.style.setProperty('--beam-start', `${beamLength}px`);
+            pathEl.style.setProperty('--beam-end', `-${length + pauseDistance}px`);
+            
+            // 4. 設定虛線 (光束長度 + 極大空白)，確保 3 秒等待期間絕對不會有第二條光跑出來
+            pathEl.style.strokeDasharray = `${beamLength} ${length + pauseDistance + beamLength + 500}`;
+            
+            // 5. 套用總時間
+            pathEl.style.animationDuration = `${totalDuration}s`;
+        }
+
+        async function drawFullMapRoute() {
+            if (!map) {
+                map = L.map('leaflet-map', { zoomControl: false }).setView([22.425, 114.205], 14);
+                L.control.zoom({ position: 'bottomright' }).addTo(map);
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
+                routeLayerGroup = L.layerGroup().addTo(map);
+                busLayerGroup = L.layerGroup().addTo(map);
+            }
+            routeLayerGroup.clearLayers();
+            busLayerGroup.clearLayers();
+            stopMarkers = []; 
+
+            let realPathLatlngs = await fetchRealRoute(routeStopsData);
+
+            // 1. 黑色底線 (外框)
+            L.polyline(realPathLatlngs, { color: '#000000', weight: 9, opacity: 0.8, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayerGroup);
+            // 2. 綠色實線主路線
+            L.polyline(realPathLatlngs, { color: '#34c759', weight: 5, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayerGroup);
+            // 3. ✨ 疊加在上面的「光束發射線」
+            beamPolyline = L.polyline(realPathLatlngs, { color: '#ffffff', weight: 4, opacity: 1, className: 'light-beam' }).addTo(routeLayerGroup);
+
+            routeStopsData.forEach((s, idx) => {
+                let marker = L.circleMarker([s.lat, s.lng], {
+                    radius: 4, color: '#ffffff', fillColor: '#000', weight: 2, fillOpacity: 1, opacity: 1
+                }).bindTooltip(s.name, {direction: 'top', className: 'custom-tooltip'}).addTo(routeLayerGroup);
+                stopMarkers.push(marker);
+            });
+
+            if (realPathLatlngs.length > 1) {
+                map.fitBounds(L.polyline(realPathLatlngs).getBounds(), {padding: [40, 40]});
+            } else if (realPathLatlngs.length === 1) {
+                map.setView(realPathLatlngs[0], 16); 
+            }
+            
+            setTimeout(() => { 
+                document.getElementById('map-overlay').style.opacity = '0'; 
+                map.invalidateSize(); 
+
+                // 綁定動態光束特效
+                updateBeam();
+                map.off('zoomend', updateBeam);
+                map.off('moveend', updateBeam);
+                map.on('zoomend', updateBeam);
+                map.on('moveend', updateBeam);
+            }, 600);
+        }
+
+        async function updateETAs() {
+            if (!targetStopId) return;
+            const now = new Date();
+
+            try {
+                const res = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/route-eta/${currentRoute}/1`);
+                const data = await res.json();
+                if (data && data.data) {
+                    const boundDir = currentBound === 'outbound' ? 'O' : 'I';
+                    lastAllETAs = data.data.filter(e => e.dir === boundDir && e.eta != null).sort((a, b) => new Date(a.eta) - new Date(b.eta));
+                } else { lastAllETAs = []; }
+            } catch (e) { console.error(e); }
+
+            let currentSeq = targetStopIdx + 1;
+            let targetEtas = lastAllETAs.filter(e => e.seq === currentSeq);
+            renderTargetETA(targetEtas, now);
+
+            if (targetStopIdx > 0) {
+                let prevSeq = targetStopIdx;
+                let prevEtas = lastAllETAs.filter(e => e.seq === prevSeq);
+                renderPrevETA(prevEtas, now);
+            } else {
+                renderPrevETA([], now);
+            }
+            
+            fetchAndRenderOtherRoutes(targetStopId, now);
+
+            updateTime();
+            updateMapBuses(now); 
+        }
+
+        function renderTargetETA(etas, now) {
+            const listContainer = document.getElementById('main-eta-container');
+            let validEtas = etas.filter(e => (new Date(e.eta) - now) > -60000); 
+            
+            if (validEtas.length > 0) { document.getElementById('dest-name').innerText = `往：${cleanStopName(validEtas[0].dest_tc)}`; } 
+            else { listContainer.innerHTML = '<div class="loader-container">目前沒有班次資料</div>'; return; }
+
+            listContainer.innerHTML = ''; 
+            let subContainer = null;
+
+            validEtas.forEach((etaObj, index) => {
+                const etaTime = new Date(etaObj.eta);
+                let diffMins = Math.floor((etaTime - now) / 60000);
+                let displayTime = diffMins <= 1 ? '即將到達' : diffMins;
+                let unit = diffMins <= 1 ? '' : '分鐘';
+                let timeClass = diffMins <= 1 ? 'eta-time text-mode' : 'eta-time';
+                const exactTime = etaTime.toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit', hour12: false });
+                
+                const item = document.createElement('div');
+                if (index === 0) {
+                    let colorClass = 'green'; 
+                    if (diffMins <= 3) colorClass = 'red';   
+                    else if (diffMins <= 6) colorClass = 'yellow'; 
+                    
+                    item.className = `eta-item first ${colorClass}`;
+                    const remarkHtml = etaObj.rmk_tc ? `<span style="margin-left: 5px;">• ${etaObj.rmk_tc}</span>` : '';
+                    item.innerHTML = `
+                        <div class="eta-time-container"><span class="${timeClass}">${displayTime}</span><span class="eta-unit">${unit}</span></div>
+                        <div class="eta-remark"><span>⌚ ${exactTime}</span>${remarkHtml}</div>`;
+                    listContainer.appendChild(item);
+                } else {
+                    if (!subContainer) {
+                        subContainer = document.createElement('div');
+                        subContainer.className = 'sub-eta-container';
+                        listContainer.appendChild(subContainer);
+                    }
+                    item.className = 'eta-item';
+                    const remarkHtml = etaObj.rmk_tc ? `<span class="remark-text">${etaObj.rmk_tc}</span>` : '';
+                    item.innerHTML = `
+                        <div class="eta-time-container"><span class="${timeClass}">${displayTime}</span><span class="eta-unit">${unit}</span></div>
+                        <div class="eta-remark"><span class="exact-time">⌚ ${exactTime}</span>${remarkHtml}</div>`;
+                    subContainer.appendChild(item);
+                }
+            });
+        }
+
+        async function fetchAndRenderOtherRoutes(stopId, now) {
+            const header = document.getElementById('other-routes-header');
+            const scrollArea = document.getElementById('other-routes-scroll-area');
+            const stopName = allStopsMap.get(stopId) || (routeStopsData[targetStopIdx] ? routeStopsData[targetStopIdx].name : "");
+            
+            header.innerHTML = `📍 同站 / 總站其他路線 (${stopName})`;
+            scrollArea.innerHTML = `<div class="loader-container" style="color: var(--theme-color-light); min-height: 50px; animation: pulse 1.5s infinite;">⏳ 正在整合路線資料...</div>`;
+
+            try {
+                let idsToFetch = stopNameToIds.get(stopName);
+                if (!idsToFetch || idsToFetch.length === 0) { idsToFetch = [stopId]; }
+
+                const promises = idsToFetch.map(id => fetch(`https://data.etabus.gov.hk/v1/transport/kmb/stop-eta/${id}`).then(r => r.json()).catch(() => null));
+                const results = await Promise.all(promises);
+                
+                let allValidEtas = [];
+                results.forEach(res => {
+                    if (res && res.data) {
+                        const etas = res.data.filter(e => e.route !== currentRoute && e.eta != null && (new Date(e.eta) - now) > -60000);
+                        allValidEtas = allValidEtas.concat(etas);
+                    }
+                });
+
+                if (allValidEtas.length === 0) { 
+                    scrollArea.innerHTML = `<div style="color:#aaa; text-align:center; padding: 20px;">無其他路線資料</div>`;
+                    return; 
+                }
+
+                let routeGroups = new Map();
+                allValidEtas.forEach(e => {
+                    let key = `${e.route}-${e.dest_tc}`;
+                    if (!routeGroups.has(key)) routeGroups.set(key, []);
+                    routeGroups.get(key).push(e);
+                });
+
+                let nextBuses = [];
+                routeGroups.forEach((etas) => {
+                    etas.sort((a,b) => new Date(a.eta) - new Date(b.eta));
+                    nextBuses.push(etas[0]);
+                });
+                nextBuses.sort((a,b) => new Date(a.eta) - new Date(b.eta));
+
+                scrollArea.innerHTML = `<div class="other-routes-grid" id="other-routes-grid"></div>`;
+                const grid = document.getElementById('other-routes-grid');
+
+                nextBuses.forEach(bus => {
+                    const etaTime = new Date(bus.eta);
+                    let diffMins = Math.floor((etaTime - now) / 60000);
+                    let displayTime = diffMins <= 1 ? '即將' : diffMins;
+                    let unit = diffMins <= 1 ? '' : '分';
+                    
+                    let timeColor = '#34c759'; 
+                    if (diffMins <= 3) timeColor = '#ff3b30'; 
+                    else if (diffMins <= 10) timeColor = '#ffcc00'; 
+
+                    let item = document.createElement('div');
+                    item.className = 'other-route-card';
+                    item.title = '點擊立即切換至此路線';
+                    item.onclick = () => {
+                        document.getElementById('route-input').value = bus.route;
+                        document.getElementById('search-btn').click();
+                    };
+
+                    item.innerHTML = `
+                        <div class="other-route-card-top">
+                            <span class="other-route-card-num">${bus.route}</span>
+                            <span class="other-route-card-dest">往 ${cleanStopName(bus.dest_tc)}</span>
+                        </div>
+                        <div class="other-route-card-bottom">
+                            <span class="other-route-card-time" style="color: ${timeColor};">${displayTime}</span>
+                            <span class="other-route-card-unit">${unit}</span>
+                        </div>
+                    `;
+                    grid.appendChild(item);
+                });
+
+            } catch(e) {
+                console.error("Other routes error:", e);
+                scrollArea.innerHTML = `<div style="color:#ff3b30; text-align:center; padding: 20px;">載入失敗</div>`;
+            }
+        }
+
+        function renderPrevETA(etas, now) {
+            const prevText = document.getElementById('prev-stop-eta-text');
+            const dot = document.getElementById('live-dot');
+            if (!etas || etas.length === 0) { prevText.innerText = "剛駛離 / 無資料"; dot.style.display = "none"; return; }
+
+            let validEtas = etas;
+            if (validEtas.length === 0) { prevText.innerText = "剛駛離 / 無資料"; dot.style.display = "none"; return; }
+
+            const firstEta = new Date(validEtas[0].eta);
+            let diffMins = Math.floor((firstEta - now) / 60000);
+            dot.style.display = "block";
+
+            if (diffMins < 0) { prevText.innerText = "剛駛離"; prevText.style.color = "#aaaaaa"; dot.style.backgroundColor = "#aaaaaa"; } 
+            else if (diffMins <= 1) { prevText.innerText = "埋站中！"; prevText.style.color = "#ff3b30"; dot.style.backgroundColor = "#ff3b30"; } 
+            else { prevText.innerText = `還有 ${diffMins} 分鐘`; prevText.style.color = "#ffcc00"; dot.style.backgroundColor = "#ffcc00"; }
+        }
+
+        function updateTime() { document.getElementById('last-update').innerText = '最後更新: ' + new Date().toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); }
+
+        function updateMapBuses(now) {
+            if (!map || !busLayerGroup) return;
+            busLayerGroup.clearLayers(); 
+
+            let placedBusIndices = []; 
+
+            for (let targetDiff = 0; targetDiff <= 2; targetDiff++) {
+                routeStopsData.forEach((s, idx) => {
+                    let stopSeq = idx + 1;
+                    let validEtas = lastAllETAs.filter(e => e.seq === stopSeq);
+                    
+                    if (validEtas.length > 0) {
+                        let diffMins = Math.floor((new Date(validEtas[0].eta) - now) / 60000);
+                        
+                        if (diffMins === targetDiff && !placedBusIndices.some(placedIdx => Math.abs(placedIdx - idx) <= 2)) {
+                            let statusText = diffMins === 0 ? `埋站: ${s.name}` : `即將: ${s.name}`;
+                            let isPassed = idx > targetStopIdx;
+                            let busHtml = ''; let tooltipClass = 'bus-tooltip'; let zIndex = 100;
+                            
+                            if (isPassed) {
+                                busHtml = '<div style="font-size:24px; filter: grayscale(100%) opacity(60%);">🚌</div>';
+                                tooltipClass = 'bus-tooltip passed-bus';
+                                zIndex = -100; 
+                            } else {
+                                busHtml = '<div style="font-size:28px; filter: drop-shadow(0 0 15px var(--theme-color-light)); animation: pulse 1s infinite;">🚌</div>';
+                                zIndex = 100;
+                            }
+                            
+                            const busIcon = L.divIcon({ html: busHtml, className: 'dummy-class', iconSize: [30, 30], iconAnchor: [15, 15] });
+                            L.marker([s.lat, s.lng], {icon: busIcon, zIndexOffset: zIndex})
+                             .bindTooltip(statusText, {permanent: true, direction: 'bottom', className: tooltipClass, offset: [0, 10]})
+                             .addTo(busLayerGroup);
+                            placedBusIndices.push(idx); 
+                        }
+                    }
+                });
+            }
+        }
+
+        Promise.all([fetchAllValidRoutes(), fetchAllStops()]).then(() => loadRouteData());
+    </script>
+</body>
+</html>
